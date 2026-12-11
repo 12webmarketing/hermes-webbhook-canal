@@ -1,0 +1,10 @@
+name: hermes-webbhook-canal
+kind: platform
+label: WhatsApp Webhook
+version: 0.1.0
+description: Recebe mensagens de texto do WhatsApp e as encaminha ao agente do perfil Hermes, sem enviar respostas pelo canal.
+requires_env:
+  - name: WHATSAPP_WEBHOOK_PATH_SECRET
+    description: Segredo alfanumérico de oito caracteres, exclusivo deste perfil e usado no caminho do webhook.
+    prompt: Segredo da URL do webhook
+    password: true

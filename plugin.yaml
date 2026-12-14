@@ -1,10 +1,19 @@
 name: hermes-webbhook-canal
 kind: platform
 label: WhatsApp Webhook
-version: 0.1.0
+version: 0.2.0
 description: Recebe mensagens de texto do WhatsApp e as encaminha ao agente do perfil Hermes, sem enviar respostas pelo canal.
 requires_env:
   - name: WHATSAPP_WEBHOOK_PATH_SECRET
     description: Segredo alfanumérico de oito caracteres, exclusivo deste perfil e usado no caminho do webhook.
     prompt: Segredo da URL do webhook
     password: true
+optional_env:
+  - name: WHATSAPP_WEBHOOK_PUBLIC_URL
+    description: Origem HTTPS pública que chega ao Hermes, sem o caminho do webhook (ex. https://webhook.exemplo.com). Usada só para mostrar o endereço no card.
+    prompt: Domínio público do webhook
+    password: false
+  - name: WHATSAPP_WEBHOOK_DEBOUNCE_SECONDS
+    description: Segundos de espera para agrupar mensagens do mesmo número, de 0 a 60. Padrão 10; 0 envia cada mensagem sozinha.
+    prompt: Tempo de agrupamento (segundos)
+    password: false

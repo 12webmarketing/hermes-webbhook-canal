@@ -5,9 +5,10 @@ import fcntl
 import sqlite3
 import time
 
+from .settings import MAX_DEBOUNCE
+
 MAX_PENDING = 1000
 MAX_BATCH = 12
-MAX_DEBOUNCE = 60
 DEDUP_SECONDS = 7 * 24 * 60 * 60
 
 

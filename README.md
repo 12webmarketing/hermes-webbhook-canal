@@ -15,13 +15,21 @@ hermes -p <perfil> plugins enable hermes-webbhook-canal
 
 Omita `-p <perfil>` para usar o perfil ativo. O consentimento para carregar o plugin não ativa o canal; configure primeiro:
 
-1. No Dashboard web, selecione o perfil e procure **Canais → WhatsApp Webhook**. O plugin registra a ficha nativa com o campo de segredo mascarado. Use exatamente oito caracteres alfanuméricos ASCII, aleatórios e diferentes em cada perfil. Se a ficha não estiver disponível, guarde `WHATSAPP_WEBHOOK_PATH_SECRET` no `.env` do perfil por um meio seguro. Não envie o valor em chat nem o inclua em comandos, arquivos versionados ou logs.
+1. No Dashboard web, selecione o perfil e procure **Canais → WhatsApp Webhook**. A ficha tem três campos, todos gravados no `.env` do perfil:
+
+   | Campo | Variável | Obrigatório | Efeito |
+   |---|---|:---:|---|
+   | Segredo da URL do webhook | `WHATSAPP_WEBHOOK_PATH_SECRET` | sim | Oito caracteres alfanuméricos ASCII, aleatórios e diferentes em cada perfil. Não envie o valor em chat nem o inclua em comandos, arquivos versionados ou logs. |
+   | Domínio público do webhook | `WHATSAPP_WEBHOOK_PUBLIC_URL` | não | Origem HTTPS pública, sem caminho (ex. `https://webhook.exemplo.com`). Serve só para o card mostrar a URL completa. |
+   | Tempo de agrupamento (segundos) | `WHATSAPP_WEBHOOK_DEBOUNCE_SECONDS` | não | Janela móvel por número, de 0 a 60 s (padrão 10). `0` passa cada texto separadamente. |
+
+   Valores inválidos são recusados ao salvar. Uma mudança só vale depois que o canal reconecta: o dashboard reaplica o canal ao salvar, ou reinicie o gateway.
 2. Reaproveite a API HTTP oficial do gateway Hermes. Guarde uma `API_SERVER_KEY` forte no `.env` desse mesmo perfil. Essa chave é distinta do segredo do webhook. O plugin usa somente a chave do arquivo do perfil, não a do processo nem a de outro perfil. Em multiplex, os perfis secundários usam a porta da API compartilhada e se autenticam com a respectiva chave; a API compartilhada também precisa estar operante. Mantenha a API privada.
-3. Se necessário, ajuste as opções não secretas com `hermes -p <perfil> config set <chave> <valor>`:
+3. Se necessário, ajuste as opções de rede com `hermes -p <perfil> config set <chave> <valor>`:
 
    | Chave | Padrão | Efeito |
    |---|---:|---|
-   | `platforms.whatsapp_webhook.extra.debounce_seconds` | `10` | Janela móvel por número, entre 0 e 60 s. `0` passa cada texto separadamente sem espera de agrupamento. |
+   | `platforms.whatsapp_webhook.extra.debounce_seconds` | `10` | Alternativa ao campo do card; o valor do card tem prioridade. |
    | `platforms.whatsapp_webhook.extra.host` | `127.0.0.1` | Bind do receptor próprio; deixe em loopback se o proxy o alcançar. |
    | `platforms.whatsapp_webhook.extra.port` | `8690` | Porta do receptor próprio; escolha portas distintas para gateways independentes na mesma máquina. |
    | `platforms.whatsapp_webhook.extra.api_port` | `8642` | Porta da API Hermes, acessada exclusivamente via `127.0.0.1`. |
@@ -29,12 +37,14 @@ Omita `-p <perfil>` para usar o perfil ativo. O consentimento para carregar o pl
 4. No perfil, disponibilize só as ferramentas necessárias ao contexto e configure o MCP PerfectHub se o agente deve poder responder. O turno usa as ferramentas da superfície `api_server` do perfil, não as de uma conversa WhatsApp nativa. O plugin passa ao agente um objeto JSON com `sender` normalizado como `+<número>` e `messages` com os textos na ordem de admissão. As instruções do turno não são uma barreira de segurança: restrinja permissões no agente/MCP e nunca trate o número fornecido por um webhook como prova de identidade.
 5. Ative **WhatsApp Webhook** em **Canais** ou defina `platforms.whatsapp_webhook.enabled` como `true` no perfil. Aplique a mudança no gateway pelo mecanismo da sua instalação. Abra o encaminhamento no provedor somente depois de validar a rota e o fluxo do perfil.
 
-A ficha nativa declara segredo e ativação no contrato de registro do Hermes. O debounce, as portas e o bind são ajustados via configuração do perfil. Não há painel próprio, gerador/visualizador da URL ou extensão Hermes Desktop; a exibição da ficha genérica depende da versão e não foi verificada.
+Com o canal conectado, o card mostra o endereço do webhook com o segredo mascarado (`••••••••`), já com o prefixo `/p/<perfil>` quando o perfil é servido pelo multiplex. Sem o domínio público preenchido, aparece só o caminho. Portas e bind continuam na configuração do perfil.
 
 ## Endereços e proteção
 
 - Gateway independente ou perfil que possui o receptor próprio: `https://<host>/whatsapp-webhook/<segredo>`.
 - Perfil secundário sob o multiplex do Hermes: `https://<host>/p/<perfil>/whatsapp-webhook/<segredo>`. Nesse modo, o Hermes encaminha o caminho ao adaptador do perfil na escuta HTTP compartilhada; `host` e `port` do plugin não abrem uma segunda escuta para ele.
+
+O passo a passo para publicar o domínio no Easypanel, Nginx ou Cloudflare Tunnel, e para validar a rota, está em [docs/dominio-webhook.md](docs/dominio-webhook.md).
 
 Use a entrada HTTPS existente. No proxy público, encaminhe **apenas** o caminho de webhook, não a API Hermes, e não registre a URL completa, corpos ou cabeçalhos. O receptor próprio desliga seu access log; na escuta compartilhada, suprima também o access log do Hermes/aiohttp para essas requisições. Aplique limite de requisições no proxy e, onde possível, restrição de origem no perímetro. O segredo de oito caracteres é uma credencial de posse, **sem HMAC ou verificação de quem enviou**: quem obtiver a URL pode forjar remetentes e iniciar turnos com os poderes do agente. Troque o segredo se ele vazar.
 

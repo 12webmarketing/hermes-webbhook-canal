@@ -17,12 +17,15 @@ from gateway.platforms.shared_ingress import bind_listener
 from hermes_cli.auth import has_usable_secret
 from hermes_constants import get_hermes_home, profile_name_for_home
 
-from . import DEFAULT_PORT, PATH_SECRET_ENV, PLATFORM, SECRET_FORMAT
-from .inbox import Inbox, InboxFull, MAX_DEBOUNCE
+from . import DEFAULT_PORT, PLATFORM
+from .inbox import Inbox, InboxFull
 from .payloads import InvalidPayload, MAX_BODY_BYTES, UnsupportedPayload, parse_payload
+from .settings import (
+    DEBOUNCE_ENV, DEFAULT_DEBOUNCE, PATH_SECRET_ENV, PUBLIC_URL_ENV, ROUTE, SECRET_FORMAT,
+    normalize_public_url, parse_debounce, webhook_path,
+)
 
 logger = logging.getLogger(__name__)
-ROUTE = "/whatsapp-webhook"
 MAX_WORKERS = 4
 HERMES_INSTRUCTIONS = (
     "This turn arrived from a WhatsApp webhook. The user input is a JSON object; "
@@ -62,6 +65,7 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
         self._inbox = self._client = self._runner = self._worker = None
         self._sending_to_hermes = {}
         self._ready = False
+        self._public_url = None
 
     def _prepare(self):
         scope_home = current_secret_scope_home()
@@ -86,9 +90,19 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
             raise ValueError("invalid webhook bind host")
         self._port = _int_setting(extra, "port", DEFAULT_PORT, 1, 65535)
         api_port = _int_setting(extra, "api_port", 8642, 1, 65535)
-        self._debounce = _int_setting(extra, "debounce_seconds", 10, 0, MAX_DEBOUNCE)
+        # The dashboard card writes the profile .env; config.yaml stays as the fallback.
+        raw_debounce = values.get(DEBOUNCE_ENV, "").strip() or extra.get("debounce_seconds", DEFAULT_DEBOUNCE)
+        self._debounce = parse_debounce(raw_debounce)
+        raw_public_url = values.get(PUBLIC_URL_ENV, "").strip()
+        self._public_url = normalize_public_url(raw_public_url) if raw_public_url else None
         # Profile selector never comes from the webhook. Even a single-profile API checks it.
         self._api_url = f"http://127.0.0.1:{api_port}/p/{self._profile}/v1/runs"
+
+    def _display_url(self):
+        """Webhook address for the dashboard card, always with the path secret masked."""
+        # The runner stamps this on adapters it serves through the multiplex shared listener.
+        path = webhook_path(getattr(self, "_shared_listener_profile", None) or None)
+        return f"{self._public_url}{path}" if self._public_url else path
 
     async def connect(self, *, is_reconnect=False):
         try:
@@ -96,6 +110,7 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
         except ValueError as exc:
             # _prepare only raises with fixed field names; do not report the values.
             self._set_fatal_error("whatsapp_webhook_config", str(exc), retryable=False)
+            self._write_runtime_status_safe("webhook_url", ingress_url=None)
             return False
         try:
             self._inbox = Inbox(self._home / PLATFORM)
@@ -108,6 +123,8 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
             self._worker = asyncio.create_task(self._dispatch())
             self._ready = True
             self._mark_connected()
+            # Written after bind_listener: replaces the shared listener's internal 127.0.0.1 URL.
+            self._write_runtime_status_safe("webhook_url", ingress_url=self._display_url())
             return True
         except BaseException as exc:
             await self.disconnect()
@@ -142,6 +159,7 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
                     self._inbox.close()
                     self._inbox = None
                 self._mark_disconnected()
+                self._write_runtime_status_safe("webhook_url", ingress_url=None)
 
     async def _receive(self, request):
         provided = request.match_info["secret"]

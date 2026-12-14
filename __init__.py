@@ -1,12 +1,15 @@
 """Hermes platform entry point."""
 
 from importlib.util import find_spec
-import re
+
+from .settings import (
+    DEBOUNCE_ENV, DEBOUNCE_RULE, PATH_SECRET_ENV, PUBLIC_URL_ENV, PUBLIC_URL_RULE, SECRET_FORMAT,
+    accepts, normalize_public_url, parse_debounce,
+)
 
 PLATFORM = "whatsapp_webhook"
-PATH_SECRET_ENV = "WHATSAPP_WEBHOOK_PATH_SECRET"
 DEFAULT_PORT = 8690
-SECRET_FORMAT = re.compile(r"[A-Za-z0-9]{8}")
+DOCS_URL = "https://github.com/12webmarketing/hermes-webbhook-canal/blob/main/docs/dominio-webhook.md"
 
 
 def _available():
@@ -30,10 +33,19 @@ def register(ctx):
         listen_port=("port", DEFAULT_PORT),
         pii_safe=True,
         allow_update_command=False,
-        dashboard_description="Entrada de texto via webhook. Somente o agente pode responder via MCP.",
-        dashboard_env_vars=(PATH_SECRET_ENV,),
-        env_value_rules={PATH_SECRET_ENV: (
-            lambda value: SECRET_FORMAT.fullmatch(value) is not None,
-            "Use exatamente oito caracteres alfanuméricos ASCII.",
-        )},
+        dashboard_description=(
+            "Entrada de texto via webhook. Somente o agente pode responder via MCP. "
+            "Com o canal conectado, o endereço do webhook aparece neste card com o segredo mascarado."
+        ),
+        docs_url=DOCS_URL,
+        dashboard_env_vars=(PATH_SECRET_ENV, PUBLIC_URL_ENV, DEBOUNCE_ENV),
+        dashboard_required_env=(PATH_SECRET_ENV,),
+        env_value_rules={
+            PATH_SECRET_ENV: (
+                lambda value: SECRET_FORMAT.fullmatch(value) is not None,
+                "Use exatamente oito caracteres alfanuméricos ASCII.",
+            ),
+            PUBLIC_URL_ENV: (accepts(normalize_public_url), PUBLIC_URL_RULE),
+            DEBOUNCE_ENV: (accepts(parse_debounce), DEBOUNCE_RULE),
+        },
     )

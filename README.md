@@ -39,6 +39,18 @@ Omita `-p <perfil>` para usar o perfil ativo. O consentimento para carregar o pl
 
 Com o canal conectado, o card mostra o endereço do webhook com o segredo mascarado (`••••••••`), já com o prefixo `/p/<perfil>` quando o perfil é servido pelo multiplex. Sem o domínio público preenchido, aparece só o caminho. Portas e bind continuam na configuração do perfil.
 
+### Aba WhatsApp Webhook no dashboard
+
+O plugin adiciona a aba **WhatsApp Webhook** no menu do dashboard, logo depois de **Canais**. Ela vale para o perfil selecionado no dashboard e mostra:
+
+- estado do canal no perfil e a última mensagem de erro;
+- a URL do webhook com o segredo mascarado;
+- o botão **Copiar URL do webhook**, que copia a URL **completa, com o segredo real**, pronta para colar no PerfectHub. O segredo nunca aparece na tela: a aba pede a URL ao backend do plugin (`POST`, sem cache) só no clique e a grava direto na área de transferência;
+- o tempo de agrupamento em vigor e de onde ele vem (card, `config.yaml` ou padrão);
+- o modo de operação (multiplex na porta 8642 ou gateway próprio na 8690).
+
+A aba só aparece com o plugin habilitado no perfil (`hermes -p <perfil> plugins enable hermes-webbhook-canal`). Quem acessa o dashboard consegue copiar o segredo, então mantenha o dashboard protegido por login.
+
 ## Endereços e proteção
 
 - Gateway independente ou perfil que possui o receptor próprio: `https://<host>/whatsapp-webhook/<segredo>`.

@@ -1,0 +1,10 @@
+{
+  "name": "hermes-webbhook-canal",
+  "label": "WhatsApp Webhook",
+  "description": "Endereço do webhook, botão para copiar a URL e tempo de agrupamento do perfil.",
+  "icon": "Radio",
+  "version": "0.2.0",
+  "tab": { "path": "/whatsapp-webhook", "position": "after:channels" },
+  "entry": "dist/index.js",
+  "api": "plugin_api.py"
+}

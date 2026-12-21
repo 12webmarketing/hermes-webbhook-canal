@@ -2,7 +2,18 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
-## [0.2.0] - em desenvolvimento (branch `dev`)
+## [0.3.0] - em desenvolvimento (branch `dev`)
+
+### Adicionado
+- Classificação de cada mensagem recebida por tipo. Texto segue como antes; **áudio** chega ao agente como `[Áudio recebido]` para ele pedir que a pessoa escreva (sem transcrição nesta versão); imagem, vídeo, documento, figurinha, localização, contato, respostas interativas, pedido e tipos desconhecidos chegam como `[<Tipo> recebido — só aceitamos texto e áudio]`, com a legenda quando houver. Reações e eventos de sistema só são registrados.
+- Contador por tipo e estrutura sanitizada do último áudio e do último POST recusado, na aba **WhatsApp Webhook** e no log (sem número, ID, link ou conteúdo).
+- Instruções do turno explicam os avisos ao agente.
+
+### Alterado
+- `TextMessage` virou `InboundMessage` (com `kind` e `deliver`); o nome antigo continua como alias.
+- A fila ganhou as tabelas `received` e `shapes`, criadas automaticamente na primeira execução.
+
+## [0.2.0] - branch `dev`, não publicada na `main`
 
 ### Adicionado
 - Endereço do webhook no card **Canais → WhatsApp Webhook**, com o segredo mascarado (`••••••••`) e o prefixo `/p/<perfil>` quando o perfil é servido pelo multiplex.

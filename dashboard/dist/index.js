@@ -60,6 +60,46 @@
     }, props.children);
   }
 
+  function when(epochSeconds) {
+    if (!epochSeconds) return "";
+    return SDK.utils.timeAgo ? SDK.utils.timeAgo(epochSeconds * 1000) : new Date(epochSeconds * 1000).toLocaleString();
+  }
+
+  const CELL = { padding: "0.35rem 0.75rem 0.35rem 0", textAlign: "left", verticalAlign: "top" };
+
+  function TypesTable(props) {
+    const types = props.types;
+    if (!types.length) {
+      return h(Note, null, "Nenhuma mensagem registrada ainda nesta versão do plugin.");
+    }
+    return h("table", { className: "text-sm", style: { borderCollapse: "collapse", width: "100%" } },
+      h("thead", null, h("tr", { className: "text-xs text-muted-foreground" },
+        h("th", { style: CELL }, "Tipo"), h("th", { style: CELL }, "Recebidas"),
+        h("th", { style: CELL }, "Última"), h("th", { style: CELL }, "O que o canal faz"))),
+      h("tbody", null, types.map(function (row) {
+        return h("tr", { key: row.kind, style: { borderTop: "1px solid var(--border, #333)" } },
+          h("td", { style: CELL }, row.label),
+          h("td", { style: CELL }, String(row.total)),
+          h("td", { style: CELL }, when(row.last_at)),
+          h("td", { style: CELL, className: "text-muted-foreground" }, row.handling));
+      })));
+  }
+
+  function ShapeBox(props) {
+    const fields = props.shape.fields || {};
+    return h("details", null,
+      h("summary", { className: "text-sm", style: { cursor: "pointer" } },
+        props.title + " — " + when(props.shape.at) + " (" + Object.keys(fields).length + " campos)"),
+      h("pre", {
+        className: "font-mono text-xs",
+        style: { whiteSpace: "pre-wrap", wordBreak: "break-all", marginTop: "0.5rem", padding: "0.5rem 0.75rem",
+                 border: "1px solid var(--border, #333)", borderRadius: "0.375rem", maxHeight: "24rem", overflow: "auto" },
+      }, Object.keys(fields).map(function (path) {
+        const value = fields[path];
+        return path + " = " + (typeof value === "string" ? value : JSON.stringify(value));
+      }).join("\n")));
+  }
+
   function WebhookPage() {
     const [data, setData] = useState(null);
     const [loadError, setLoadError] = useState("");
@@ -141,6 +181,15 @@
           h(Row, { label: "Tempo de agrupamento" },
             h("span", { className: "text-sm" }, debounceText),
             sourceText ? h(Note, null, sourceText + ". Para mudar, edite \"Tempo de agrupamento\" em Canais → WhatsApp Webhook.") : null),
+
+          h(Row, { label: "Mensagens recebidas por tipo" },
+            h(Note, null, "O canal aceita texto e áudio. Áudio ainda não é transcrito: o agente pede que a pessoa escreva. Outros tipos são registrados e o agente avisa que só aceitamos texto e áudio."),
+            h(TypesTable, { types: (data.received && data.received.types) || [] }),
+            data.received && data.received.shapes && data.received.shapes.audio
+              ? h(ShapeBox, { title: "Estrutura do último áudio", shape: data.received.shapes.audio }) : null,
+            data.received && data.received.shapes && data.received.shapes.rejeitado
+              ? h(ShapeBox, { title: "Estrutura do último POST recusado", shape: data.received.shapes.rejeitado }) : null,
+            h(Note, null, "A estrutura mostra só caminhos de campos, tipos e tamanhos: nunca números, IDs, links ou conteúdo.")),
 
           h(Row, { label: "Modo" },
             h("span", { className: "text-sm" }, data.multiplex

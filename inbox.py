@@ -1,15 +1,20 @@
-"""Private profile-local admission, sliding debounce, and provider-ID deduplication."""
+"""Private profile-local admission, sliding debounce, provider-ID deduplication and type counters."""
 
 from hashlib import sha256
 import fcntl
+import json
+import logging
 import sqlite3
 import time
 
 from .settings import MAX_DEBOUNCE
 
+logger = logging.getLogger(__name__)
 MAX_PENDING = 1000
 MAX_BATCH = 12
 DEDUP_SECONDS = 7 * 24 * 60 * 60
+AUDIO = "audio"
+REJECTED = "rejeitado"
 
 
 class InboxFull(Exception):
@@ -35,6 +40,13 @@ class Inbox:
                     status TEXT NOT NULL, finished_at REAL
                 );
                 CREATE INDEX IF NOT EXISTS ready_messages ON messages(status, sender, seq);
+                -- Per-type counters and the last sanitized structure, read by the dashboard tab.
+                CREATE TABLE IF NOT EXISTS received (
+                    kind TEXT PRIMARY KEY, total INTEGER NOT NULL, last_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS shapes (
+                    kind TEXT PRIMARY KEY, shape TEXT NOT NULL, at REAL NOT NULL
+                );
             """)
             # A prior process may already have admitted these turns to Hermes. Never replay them.
             with self.db:
@@ -53,15 +65,42 @@ class Inbox:
         finally:
             self.lock.close()
 
-    def enqueue(self, messages, debounce):
+    def _count(self, kind, now):
+        self.db.execute("""
+            INSERT INTO received(kind, total, last_at) VALUES (?, 1, ?)
+            ON CONFLICT(kind) DO UPDATE SET total = total + 1, last_at = excluded.last_at
+        """, (kind, now))
+        if kind != "text":
+            logger.info("WhatsApp webhook received a %s message", kind)
+
+    def _store_shape(self, kind, shape, now):
+        self.db.execute("""
+            INSERT INTO shapes(kind, shape, at) VALUES (?, ?, ?)
+            ON CONFLICT(kind) DO UPDATE SET shape = excluded.shape, at = excluded.at
+        """, (kind, json.dumps(shape, ensure_ascii=False), now))
+
+    def enqueue(self, messages, debounce, shape=None):
+        """Admit new messages; returns how many were queued for the agent.
+
+        Every newly seen provider ID is counted by type. Register-only types are kept as finished
+        rows (deduplication only). ``shape`` is stored as the last audio structure when an audio
+        message is admitted."""
         now = time.time()
         count = 0
+        audio_admitted = False
         with self.db:
             self.db.execute("DELETE FROM messages WHERE finished_at < ?", (now - DEDUP_SECONDS,))
             pending = self.db.execute("SELECT count(*) FROM messages WHERE finished_at IS NULL").fetchone()[0]
             for message in messages:
                 key = sha256(message.upstream_id.encode("ascii")).hexdigest()
                 if self.db.execute("SELECT 1 FROM messages WHERE digest=?", (key,)).fetchone():
+                    continue
+                kind = getattr(message, "kind", "text")
+                if not getattr(message, "deliver", True):
+                    self.db.execute("""
+                        INSERT INTO messages(digest, status, finished_at) VALUES (?, 'ignored', ?)
+                    """, (key, now))
+                    self._count(kind, now)
                     continue
                 if pending + count >= MAX_PENDING:
                     raise InboxFull
@@ -81,8 +120,20 @@ class Inbox:
                     INSERT INTO messages(digest,sender,body,ready_at,first_at,status)
                     VALUES (?, ?, ?, ?, ?, 'queued')
                 """, (key, message.sender, message.text, ready, first))
+                self._count(kind, now)
+                audio_admitted = audio_admitted or kind == AUDIO
                 count += 1
+            if audio_admitted and shape is not None:
+                self._store_shape(AUDIO, shape, now)
         return count
+
+    def record_rejected(self, shape):
+        """Count a POST that passed the path secret but whose JSON was refused, keeping its structure."""
+        now = time.time()
+        with self.db:
+            self._count(REJECTED, now)
+            if shape is not None:
+                self._store_shape(REJECTED, shape, now)
 
     def claim(self, busy_senders, debounce):
         now = time.time()

@@ -8,7 +8,9 @@ Runs in the selected profile's scope (the dashboard adds ``?profile=``). Reads o
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+import sqlite3
 import sys
 from typing import Any
 
@@ -21,6 +23,17 @@ from hermes_constants import get_hermes_home, profile_name_for_home
 router = APIRouter()
 PLATFORM = "whatsapp_webhook"
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+KIND_LABELS = {
+    "text": "Texto", "audio": "Áudio", "image": "Imagem", "video": "Vídeo", "document": "Documento",
+    "sticker": "Figurinha", "location": "Localização", "contacts": "Contato",
+    "interactive": "Resposta interativa", "button": "Resposta de botão", "order": "Pedido",
+    "reaction": "Reação", "system": "Aviso do sistema", "unsupported": "Não suportado pelo WhatsApp",
+    "errors": "Erro do WhatsApp", "rejeitado": "POST recusado (formato não reconhecido)",
+}
+# What the plugin does with each type, mirrored from payloads.py for the tab.
+HANDLING = {"text": "enviado ao agente", "audio": "agente avisado: pede que a pessoa escreva",
+            "rejeitado": "recusado, não chega ao agente"}
+REGISTER_ONLY = {"reaction", "system", "unsupported", "errors", "request_welcome", "ephemeral"}
 
 
 def _settings():
@@ -83,6 +96,35 @@ def _shared_profile(home: Path, runtime: dict[str, Any]) -> str | None:
     return profile if profile and profile != "default" else None
 
 
+def _received(home: Path) -> dict[str, Any]:
+    """Per-type counters and sanitized structures written by the adapter (read-only, best effort)."""
+    path = home / PLATFORM / "inbox.sqlite3"
+    result: dict[str, Any] = {"types": [], "shapes": {}, "available": False}
+    if not path.exists():
+        return result
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+        try:
+            rows = db.execute("SELECT kind, total, last_at FROM received ORDER BY total DESC").fetchall()
+            shapes = db.execute("SELECT kind, shape, at FROM shapes").fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return result
+    result["available"] = True
+    for kind, total, last_at in rows:
+        handling = HANDLING.get(kind) or (
+            "só registrado" if kind in REGISTER_ONLY else "agente avisado: só aceitamos texto e áudio")
+        result["types"].append({"kind": kind, "label": KIND_LABELS.get(kind, kind), "total": total,
+                                "last_at": last_at, "handling": handling})
+    for kind, shape, at in shapes:
+        try:
+            result["shapes"][kind] = {"at": at, "fields": json.loads(shape)}
+        except ValueError:
+            continue
+    return result
+
+
 def _view() -> dict[str, Any]:
     settings = _settings()
     home = Path(get_hermes_home()).resolve()
@@ -110,6 +152,7 @@ def _view() -> dict[str, Any]:
             "masked_url": f"{public_url}{path}" if public_url else path,
             "debounce": _debounce(values, _config_extra(), settings),
             "max_debounce": settings.MAX_DEBOUNCE,
+            "received": _received(home),
         },
     }
 

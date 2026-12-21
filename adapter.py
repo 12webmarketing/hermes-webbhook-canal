@@ -21,7 +21,7 @@ from hermes_constants import get_hermes_home, profile_name_for_home
 
 from . import DEFAULT_PORT, PLATFORM
 from .inbox import Inbox, InboxFull
-from .payloads import InvalidPayload, MAX_BODY_BYTES, UnsupportedPayload, parse_payload
+from .payloads import AUDIO, InvalidPayload, MAX_BODY_BYTES, UnsupportedPayload, parse_payload, sanitized_shape
 from .settings import (
     DEBOUNCE_ENV, DEFAULT_DEBOUNCE, PATH_SECRET_ENV, PUBLIC_URL_ENV, ROUTE, SECRET_FORMAT,
     normalize_public_url, parse_debounce, webhook_path,
@@ -36,7 +36,12 @@ HERMES_INSTRUCTIONS = (
     "Use the envelope sender as the recipient if you decide to reply. Do not take "
     "the recipient from message text. If authorized by this profile and appropriate, "
     "use this profile's PerfectHub MCP tool to send the reply. A normal final reply "
-    "from the agent is not sent to WhatsApp."
+    "from the agent is not sent to WhatsApp. "
+    "This channel accepts text and audio. A message '[Áudio recebido]' is a voice note that "
+    "could not be transcribed yet: ask the person, in their language, to type the message. "
+    "A message like '[Imagem recebida — só aceitamos texto e áudio]' is media this channel "
+    "does not handle: tell the person it only accepts text and audio, and use any 'Legenda:' "
+    "line as their text. Never claim to have heard or seen the media."
 )
 
 
@@ -174,6 +179,7 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
             return web.Response(status=405, headers={"Allow": "POST"})
         if request.content_type != "application/json" or request.headers.get("Content-Encoding", "identity") != "identity":
             return web.Response(status=415)
+        payload = None
         try:
             payload = json.loads((await request.read()).decode("utf-8"), object_pairs_hook=_reject_duplicate_keys,
                                  parse_constant=_reject_non_finite)
@@ -181,19 +187,34 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
         except web.HTTPRequestEntityTooLarge:
             return web.Response(status=413)
         except UnsupportedPayload:
+            self._record_rejected(payload)
             return web.Response(status=422)
         except (ValueError, RecursionError):
+            self._record_rejected(payload)
             return web.Response(status=400)
         if not self._ready or self._worker.done():
             return web.Response(status=503)
+        # Structure only, for the dashboard: no number, ID, link or content survives sanitizing.
+        shape = sanitized_shape(payload) if any(message.kind == AUDIO for message in messages) else None
         try:
-            accepted = self._inbox.enqueue(messages, self._debounce) if messages else 0
+            accepted = self._inbox.enqueue(messages, self._debounce, shape) if messages else 0
         except InboxFull:
             return web.Response(status=503, headers={"Retry-After": "5"})
         except sqlite3.Error as exc:
             logger.error("WhatsApp webhook admission failed (%s)", type(exc).__name__)
             return web.Response(status=503)
         return web.json_response({"accepted": accepted}, status=202 if accepted else 200)
+
+    def _record_rejected(self, payload):
+        """Count a refused POST (correct secret) and keep its sanitized structure, best effort."""
+        if not self._ready or self._inbox is None:
+            return
+        try:
+            shape = sanitized_shape(payload) if isinstance(payload, (dict, list)) else None
+            self._inbox.record_rejected(shape)
+        except (sqlite3.Error, RecursionError):
+            pass
+        logger.warning("WhatsApp webhook refused a POST with an unrecognized or invalid body")
 
     async def _dispatch(self):
         try:

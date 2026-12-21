@@ -183,13 +183,26 @@
             sourceText ? h(Note, null, sourceText + ". Para mudar, edite \"Tempo de agrupamento\" em Canais → WhatsApp Webhook.") : null),
 
           h(Row, { label: "Mensagens recebidas por tipo" },
-            h(Note, null, "O canal aceita texto e áudio. Áudio ainda não é transcrito: o agente pede que a pessoa escreva. Outros tipos são registrados e o agente avisa que só aceitamos texto e áudio."),
+            h(Note, null, "O canal aceita texto e áudio. O áudio é transcrito e chega como \"[Áudio recebido] <texto>\"; se falhar, o agente pede que a pessoa escreva. Outros tipos são registrados e o agente avisa que só aceitamos texto e áudio."),
             h(TypesTable, { types: (data.received && data.received.types) || [] }),
             data.received && data.received.shapes && data.received.shapes.audio
               ? h(ShapeBox, { title: "Estrutura do último áudio", shape: data.received.shapes.audio }) : null,
             data.received && data.received.shapes && data.received.shapes.rejeitado
               ? h(ShapeBox, { title: "Estrutura do último POST recusado", shape: data.received.shapes.rejeitado }) : null,
             h(Note, null, "A estrutura mostra só caminhos de campos, tipos e tamanhos: nunca números, IDs, links ou conteúdo.")),
+
+          h(Row, { label: "Transcrição de áudio" },
+            (function () {
+              const tr = data.transcription || {};
+              const key = { card: "chave PerfectHub do card do canal", mcp: "chave PerfectHub do MCP do perfil" }[tr.key_source];
+              return h("div", { style: { display: "flex", flexDirection: "column", gap: "0.25rem" } },
+                h("span", { className: "text-sm" }, key && tr.stt_enabled
+                  ? "Ativa: " + key + "; provedor " + tr.stt_provider + "; idioma " + tr.stt_language + "."
+                  : "Inativa: os áudios chegam como \"(não foi possível transcrever)\"."),
+                !key ? h(Note, { tone: "error" }, "Sem chave PerfectHub: preencha \"Chave da API PerfectHub (áudios)\" em Canais → WhatsApp Webhook ou configure o MCP PerfectHub no perfil.") : null,
+                !tr.stt_enabled ? h(Note, { tone: "error" }, "A transcrição (stt) está desligada na configuração do perfil.") : null,
+                h(Note, null, "Provedor e idioma vêm da configuração de fala (stt) do perfil. Reinicie o gateway após mudar a chave."));
+            })()),
 
           h(Row, { label: "Modo" },
             h("span", { className: "text-sm" }, data.multiplex

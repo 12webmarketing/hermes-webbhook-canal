@@ -85,7 +85,7 @@ class RegistrationTests(unittest.TestCase):
     def test_card_lists_all_fields_and_requires_only_the_secret(self):
         self.assertEqual(self.entry["dashboard_env_vars"], (
             "WHATSAPP_WEBHOOK_PATH_SECRET", "WHATSAPP_WEBHOOK_PUBLIC_URL",
-            "WHATSAPP_WEBHOOK_DEBOUNCE_SECONDS"))
+            "WHATSAPP_WEBHOOK_DEBOUNCE_SECONDS", "WHATSAPP_WEBHOOK_PERFECTHUB_API_KEY"))
         self.assertEqual(self.entry["dashboard_required_env"], ("WHATSAPP_WEBHOOK_PATH_SECRET",))
 
     def test_dashboard_rules_reject_bad_values(self):

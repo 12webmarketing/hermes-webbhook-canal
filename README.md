@@ -69,11 +69,30 @@ Use a entrada HTTPS existente. No proxy público, encaminhe **apenas** o caminho
   | Tipo | O que chega ao agente |
   |---|---|
   | `text` | o texto |
-  | `audio` (inclui notas de voz) | `[Áudio recebido]`: a transcrição ainda não existe, e o agente pede que a pessoa escreva |
+  | `audio` (inclui notas de voz) | `[Áudio recebido] <texto transcrito>`; se a transcrição falhar, `[Áudio recebido] (não foi possível transcrever)` e o agente pede que a pessoa escreva |
   | `image`, `video`, `document`, `sticker`, `location`, `contacts`, `interactive`, `button`, `order` e tipos desconhecidos | `[Imagem recebida — só aceitamos texto e áudio]` (e equivalentes); a legenda de imagem, vídeo ou documento segue como `Legenda: …` |
   | `reaction`, `system`, `unsupported`, `errors`, `request_welcome`, `ephemeral` | nada: só registrado |
 
-  Os avisos entram no mesmo lote e na ordem de chegada do texto. O arquivo de mídia nunca é baixado. Eventos de status e eco marcado continuam fora. Formatos não reconhecidos recebem `422`; JSON ou mensagens inválidas recebem `400`. Outros encaminhadores podem ser adicionados em `payloads.py` com um reconhecedor explícito e um parser próprio.
+  Os avisos e as transcrições entram no mesmo lote e na ordem de chegada do texto. Só o áudio é baixado; outras mídias nunca. Eventos de status e eco marcado continuam fora. Formatos não reconhecidos recebem `422`; JSON ou mensagens inválidas recebem `400`. Outros encaminhadores podem ser adicionados em `payloads.py` com um reconhecedor explícito e um parser próprio.
+- **Transcrição de áudio.** O POST do webhook responde na hora; a transcrição acontece quando o lote sai da fila, depois do tempo de agrupamento:
+  1. O plugin procura a mensagem na API PerfectHub (`GET /api/v2/messages?filter[type]=audio`) pelo ID da mensagem do WhatsApp e lê o nome do arquivo em `GET /api/v2/messages/{id}` (campo `url`). Tenta por até ~15 s, caso o PerfectHub ainda não tenha guardado o arquivo.
+  2. Baixa `https://app.perfecthub.com.br/storage/whatsapp-attachments/<arquivo>` (até 16 MB) para `<home-do-perfil>/whatsapp_webhook/tmp/`, privado. Se o armazenamento recusar sem chave, tenta uma vez com a chave.
+  3. Transcreve com o STT nativo do Hermes, **local primeiro**: tenta o Whisper local já instalado (`transcribe_audio_local_fallback`, que nunca instala nada nem chama a nuvem); se ele não existir ou falhar, usa o provedor da seção `stt` do perfil (`transcribe_audio`, ex. `stt.provider: groq`). O plugin não escolhe provedor nem guarda chave de STT. O log informa só a rota usada (`local` ou `configured`).
+  4. Apaga o arquivo, inclusive em erro.
+
+  A chave da API PerfectHub vem do campo **Chave da API PerfectHub (áudios)** (`WHATSAPP_WEBHOOK_PERFECTHUB_API_KEY`) ou, se ele estiver vazio, da chave que o MCP PerfectHub do próprio perfil já usa (`Authorization: Bearer` ou `X-API-Key` em `mcp_servers`, com `${VAR}` lido só do `.env` do perfil). Sem chave ou sem STT, todo áudio chega como não transcrito. O log registra só o motivo da falha (ex. `stt_failed`, `not_found_in_perfecthub`), nunca ID, nome de arquivo ou texto. Defina o idioma do STT do perfil (`hermes -p <perfil> config set stt.language pt`) para áudios em português.
+
+  **OpenRouter como reserva** (endpoint `/api/v1/audio/transcriptions`, compatível com OpenAI): use o provedor `openai` do Hermes apontado para a OpenRouter, com a chave que o perfil já tem:
+
+  ```sh
+  hermes -p <perfil> config set stt.provider openai
+  hermes -p <perfil> config set stt.openai.base_url https://openrouter.ai/api/v1
+  hermes -p <perfil> config set stt.openai.api_key '${OPENROUTER_API_KEY}'
+  hermes -p <perfil> config set stt.openai.model openai/whisper-1
+  hermes -p <perfil> config set stt.language pt
+  ```
+
+  Isso vale para toda transcrição do perfil, não só deste canal.
 - **Registro por tipo.** Cada mensagem nova (após deduplicação) soma no contador do seu tipo, visível na aba **WhatsApp Webhook**. O plugin guarda também a estrutura sanitizada do último áudio e do último POST recusado: só caminhos de campos, tipos e tamanhos, mais os valores de chaves de formato (`type`, `mime_type`, `voice`, `duration`…). Números, IDs, links, texto e mídia nunca são gravados. O log do gateway registra o tipo de cada mensagem que não é texto, sem número nem conteúdo.
 - `202` indica gravação na fila local, **não** execução do agente nem entrega WhatsApp. Duplicatas e notificações ignoradas recebem `200`; credencial de caminho incorreta recebe `404`; caminho correto sem `POST` recebe `405`. A fila está limitada a 1.000 entradas pendentes por perfil e volta `503` quando não há capacidade. Até 12 mensagens por turno; a janela não fica aberta mais de 60 s.
 - A fila SQLite fica em `<home-do-perfil>/whatsapp_webhook/`. As entradas pendentes sobrevivem a reinício, e os IDs processados ficam deduplicados por sete dias. Texto e número são removidos do registro da fila quando ele termina; o histórico permanece no armazenamento Hermes conforme a política do perfil. Há uma conversa nomeada persistente por perfil/número, sem reset por inatividade imposto pelo plugin. Não compartilhe o mesmo diretório de configuração ou a mesma credencial de caminho entre perfis.

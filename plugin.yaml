@@ -1,7 +1,7 @@
 name: hermes-webbhook-canal
 kind: platform
 label: WhatsApp Webhook
-version: 0.3.0
+version: 0.4.0
 description: Recebe mensagens de texto do WhatsApp e as encaminha ao agente do perfil Hermes, sem enviar respostas pelo canal.
 requires_env:
   - name: WHATSAPP_WEBHOOK_PATH_SECRET
@@ -17,3 +17,7 @@ optional_env:
     description: Segundos de espera para agrupar mensagens do mesmo número, de 0 a 60. Padrão 10; 0 envia cada mensagem sozinha.
     prompt: Tempo de agrupamento (segundos)
     password: false
+  - name: WHATSAPP_WEBHOOK_PERFECTHUB_API_KEY
+    description: Chave da API PerfectHub para baixar áudios e transcrevê-los. Opcional se o MCP PerfectHub do perfil já tem a chave; sem nenhuma, o áudio chega ao agente como não transcrito.
+    prompt: Chave da API PerfectHub (áudios)
+    password: true

@@ -3,8 +3,8 @@
 from importlib.util import find_spec
 
 from .settings import (
-    DEBOUNCE_ENV, DEBOUNCE_RULE, PATH_SECRET_ENV, PUBLIC_URL_ENV, PUBLIC_URL_RULE, SECRET_FORMAT,
-    accepts, normalize_public_url, parse_debounce,
+    DEBOUNCE_ENV, DEBOUNCE_RULE, PATH_SECRET_ENV, PERFECTHUB_KEY_ENV, PUBLIC_URL_ENV, PUBLIC_URL_RULE,
+    SECRET_FORMAT, accepts, normalize_public_url, parse_debounce,
 )
 
 PLATFORM = "whatsapp_webhook"
@@ -38,7 +38,7 @@ def register(ctx):
             "Com o canal conectado, o endereço do webhook aparece neste card com o segredo mascarado."
         ),
         docs_url=DOCS_URL,
-        dashboard_env_vars=(PATH_SECRET_ENV, PUBLIC_URL_ENV, DEBOUNCE_ENV),
+        dashboard_env_vars=(PATH_SECRET_ENV, PUBLIC_URL_ENV, DEBOUNCE_ENV, PERFECTHUB_KEY_ENV),
         dashboard_required_env=(PATH_SECRET_ENV,),
         env_value_rules={
             PATH_SECRET_ENV: (
@@ -47,5 +47,9 @@ def register(ctx):
             ),
             PUBLIC_URL_ENV: (accepts(normalize_public_url), PUBLIC_URL_RULE),
             DEBOUNCE_ENV: (accepts(parse_debounce), DEBOUNCE_RULE),
+            PERFECTHUB_KEY_ENV: (
+                lambda value: 16 <= len(value) <= 512 and value.isascii() and value.isprintable() and " " not in value,
+                "Cole só a chave da API PerfectHub, sem 'Bearer' e sem espaços.",
+            ),
         },
     )

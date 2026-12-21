@@ -21,10 +21,11 @@ from hermes_constants import get_hermes_home, profile_name_for_home
 
 from . import DEFAULT_PORT, PLATFORM
 from .inbox import Inbox, InboxFull
+from .media import NOT_TRANSCRIBED, PerfectHubAudio, hermes_transcriber
 from .payloads import AUDIO, InvalidPayload, MAX_BODY_BYTES, UnsupportedPayload, parse_payload, sanitized_shape
 from .settings import (
-    DEBOUNCE_ENV, DEFAULT_DEBOUNCE, PATH_SECRET_ENV, PUBLIC_URL_ENV, ROUTE, SECRET_FORMAT,
-    normalize_public_url, parse_debounce, webhook_path,
+    DEBOUNCE_ENV, DEFAULT_DEBOUNCE, PATH_SECRET_ENV, PERFECTHUB_KEY_ENV, PUBLIC_URL_ENV, ROUTE,
+    SECRET_FORMAT, normalize_public_url, parse_debounce, webhook_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,8 +38,11 @@ HERMES_INSTRUCTIONS = (
     "the recipient from message text. If authorized by this profile and appropriate, "
     "use this profile's PerfectHub MCP tool to send the reply. A normal final reply "
     "from the agent is not sent to WhatsApp. "
-    "This channel accepts text and audio. A message '[Áudio recebido]' is a voice note that "
-    "could not be transcribed yet: ask the person, in their language, to type the message. "
+    "This channel accepts text and audio. A message '[Áudio recebido] <text>' is the automatic "
+    "transcription of the person's voice note: treat the text as what they said (it may contain "
+    "transcription errors; ask if something is unclear). '[Áudio recebido] (não foi possível "
+    "transcrever)' or a bare '[Áudio recebido]' means the voice note could not be transcribed: ask "
+    "the person, in their language, to type the message. "
     "A message like '[Imagem recebida — só aceitamos texto e áudio]' is media this channel "
     "does not handle: tell the person it only accepts text and audio, and use any 'Legenda:' "
     "line as their text. Never claim to have heard or seen the media."
@@ -65,6 +69,29 @@ def _reject_non_finite(_):
     raise InvalidPayload("non-finite JSON number")
 
 
+def _perfecthub_key_from_mcp(values):
+    """The PerfectHub API key the profile's own PerfectHub MCP already uses, or ''.
+
+    Read from this profile's config.yaml, with ``${VAR}`` expanded from this profile's .env only."""
+    try:
+        from hermes_cli.config import read_raw_config_readonly
+        servers = read_raw_config_readonly().get("mcp_servers") or {}
+    except Exception:
+        return ""
+    for name, server in servers.items():
+        if not isinstance(server, dict) or "perfecthub" not in f"{name} {server.get('url', '')}".lower():
+            continue
+        for header, value in (server.get("headers") or {}).items():
+            text = re.sub(r"\$\{(\w+)\}", lambda m: values.get(m.group(1), ""), str(value)).strip()
+            if header.lower() == "authorization" and text.lower().startswith("bearer "):
+                text = text[7:].strip()
+            elif header.lower() != "x-api-key":
+                continue
+            if text and text.isascii() and text.isprintable() and not any(c.isspace() for c in text):
+                return text
+    return ""
+
+
 class WhatsAppWebhookAdapter(BasePlatformAdapter):
     def __init__(self, config):
         super().__init__(config, Platform(PLATFORM))
@@ -75,6 +102,7 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
         self._ready = False
         self._public_url = None
         self._titled_sessions = {}
+        self._audio = None
 
     def _prepare(self):
         scope_home = current_secret_scope_home()
@@ -104,6 +132,8 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
         self._debounce = parse_debounce(raw_debounce)
         raw_public_url = values.get(PUBLIC_URL_ENV, "").strip()
         self._public_url = normalize_public_url(raw_public_url) if raw_public_url else None
+        # Optional: without a key (card field or the profile's PerfectHub MCP) audio is not transcribed.
+        self._perfecthub_key = values.get(PERFECTHUB_KEY_ENV, "").strip() or _perfecthub_key_from_mcp(values)
         # Profile selector never comes from the webhook. Even a single-profile API checks it.
         self._api_url = f"http://127.0.0.1:{api_port}/p/{self._profile}/v1/runs"
         self._sessions_url = f"http://127.0.0.1:{api_port}/p/{self._profile}/api/sessions"
@@ -126,6 +156,14 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
             self._inbox = Inbox(self._home / PLATFORM)
             self._client = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30, sock_connect=5),
                                                   trust_env=False)
+            transcriber = hermes_transcriber()
+            if self._perfecthub_key and transcriber is not None:
+                self._audio = (PerfectHubAudio(self._client, self._perfecthub_key, self._home / PLATFORM / "tmp"),
+                               transcriber)
+            else:
+                self._audio = None
+                logger.warning("WhatsApp webhook audio transcription off (%s)",
+                               "no PerfectHub API key" if not self._perfecthub_key else "Hermes STT unavailable")
             app = web.Application(client_max_size=MAX_BODY_BYTES)
             app.router.add_route("*", ROUTE + "/{secret}", self._receive)
             # The shared-listener helper logs its ingress_path: give it the prefix, never the secret.
@@ -237,19 +275,34 @@ class WhatsAppWebhookAdapter(BasePlatformAdapter):
     async def _forward(self, sender, rows):
         state = "unknown"
         try:
-            state = await self._call_hermes(sender, rows)
+            texts = await self._texts(rows)
+            state = await self._call_hermes(sender, rows, texts)
         finally:
             self._inbox.finish(rows, state)
             if state != "completed":
                 logger.warning("WhatsApp webhook handoff ended without a completed Hermes turn (%s)", state)
 
-    async def _call_hermes(self, sender, rows):
+    async def _texts(self, rows):
+        """Batch texts in arrival order; each audio is replaced by its transcription (or the failure marker)."""
+        texts = []
+        for row in rows:
+            wamid = row[3] if len(row) > 3 else None
+            if not wamid:
+                texts.append(row[2])
+            elif self._audio is None:
+                texts.append(NOT_TRANSCRIBED)
+            else:
+                fetcher, transcriber = self._audio
+                texts.append(await fetcher.transcribe(wamid, transcriber))
+        return texts
+
+    async def _call_hermes(self, sender, rows, texts):
         chat = f"whatsapp-webhook:{self._profile}:{sha256(sender.encode('ascii')).hexdigest()}"
         batch_id = sha256("".join(row[1] for row in rows).encode("ascii")).hexdigest()
         headers = {"Authorization": f"Bearer {self._api_key}", "X-Hermes-Session-Key": chat,
                    "Idempotency-Key": f"whatsapp-webhook-{batch_id}"}
         body = {"instructions": HERMES_INSTRUCTIONS,
-                "input": json.dumps({"sender": sender, "messages": [row[2] for row in rows]}, ensure_ascii=False)}
+                "input": json.dumps({"sender": sender, "messages": texts}, ensure_ascii=False)}
         # Retry only failures before establishing a connection. After transmission, replay is unsafe.
         for delay in (1, 2, 4, 8, None):
             try:

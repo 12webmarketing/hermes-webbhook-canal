@@ -48,10 +48,15 @@ class Inbox:
                     kind TEXT PRIMARY KEY, shape TEXT NOT NULL, at REAL NOT NULL
                 );
             """)
+            # v0.4: provider message ID of a queued audio, resolved and transcribed at dispatch.
+            columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
+            if "media" not in columns:
+                with self.db:
+                    self.db.execute("ALTER TABLE messages ADD COLUMN media TEXT")
             # A prior process may already have admitted these turns to Hermes. Never replay them.
             with self.db:
                 self.db.execute("""
-                    UPDATE messages SET status='unknown', sender=NULL, body=NULL, finished_at=?
+                    UPDATE messages SET status='unknown', sender=NULL, body=NULL, media=NULL, finished_at=?
                     WHERE status='running'
                 """, (time.time(),))
         except BaseException:
@@ -117,9 +122,10 @@ class Inbox:
                         WHERE status='queued' AND sender=? AND ready_at>?
                     """, (ready, message.sender, now))
                 self.db.execute("""
-                    INSERT INTO messages(digest,sender,body,ready_at,first_at,status)
-                    VALUES (?, ?, ?, ?, ?, 'queued')
-                """, (key, message.sender, message.text, ready, first))
+                    INSERT INTO messages(digest,sender,body,ready_at,first_at,status,media)
+                    VALUES (?, ?, ?, ?, ?, 'queued', ?)
+                """, (key, message.sender, message.text, ready, first,
+                      message.upstream_id if kind == AUDIO else None))
                 self._count(kind, now)
                 audio_admitted = audio_admitted or kind == AUDIO
                 count += 1
@@ -148,7 +154,7 @@ class Inbox:
             return None
         with self.db:
             rows = self.db.execute("""
-                SELECT seq, digest, body FROM messages
+                SELECT seq, digest, body, media FROM messages
                 WHERE sender=? AND status='queued'
                     AND ready_at=(SELECT ready_at FROM messages WHERE sender=? AND status='queued'
                                   ORDER BY seq LIMIT 1)
@@ -164,6 +170,6 @@ class Inbox:
         now = time.time()
         with self.db:
             self.db.executemany("""
-                UPDATE messages SET status=?, sender=NULL, body=NULL, finished_at=?
+                UPDATE messages SET status=?, sender=NULL, body=NULL, media=NULL, finished_at=?
                 WHERE seq=? AND status='running'
             """, ((status, now, row[0]) for row in rows))

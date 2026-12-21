@@ -2,7 +2,17 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
-## [0.3.0] - em desenvolvimento (branch `dev`)
+## [0.4.0] - em desenvolvimento (branch `dev`)
+
+### Adicionado
+- **Transcrição de áudio**: o agente recebe `[Áudio recebido] <texto>`, na ordem original do lote. O plugin localiza o arquivo na API PerfectHub pelo ID da mensagem, baixa de `/storage/whatsapp-attachments/` para uma pasta temporária privada, transcreve com o STT nativo do Hermes (primeiro o Whisper local instalado; se falhar, o provedor da configuração `stt` do perfil) e apaga o arquivo. Em qualquer falha: `[Áudio recebido] (não foi possível transcrever)`.
+- Campo **Chave da API PerfectHub (áudios)** no card; se vazio, usa a chave do MCP PerfectHub do perfil.
+- Aba: linha **Transcrição de áudio** com a origem da chave, provedor e idioma do STT.
+
+### Alterado
+- A fila ganhou a coluna `media` (ID da mensagem de áudio até o lote terminar), criada automaticamente.
+
+## [0.3.0] - branch `dev`, não publicada na `main`
 
 ### Adicionado
 - Classificação de cada mensagem recebida por tipo. Texto segue como antes; **áudio** chega ao agente como `[Áudio recebido]` para ele pedir que a pessoa escreva (sem transcrição nesta versão); imagem, vídeo, documento, figurinha, localização, contato, respostas interativas, pedido e tipos desconhecidos chegam como `[<Tipo> recebido — só aceitamos texto e áudio]`, com a legenda quando houver. Reações e eventos de sistema só são registrados.

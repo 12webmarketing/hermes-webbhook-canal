@@ -31,7 +31,7 @@ KIND_LABELS = {
     "errors": "Erro do WhatsApp", "rejeitado": "POST recusado (formato não reconhecido)",
 }
 # What the plugin does with each type, mirrored from payloads.py for the tab.
-HANDLING = {"text": "enviado ao agente", "audio": "agente avisado: pede que a pessoa escreva",
+HANDLING = {"text": "enviado ao agente", "audio": "transcrito e enviado ao agente",
             "rejeitado": "recusado, não chega ao agente"}
 REGISTER_ONLY = {"reaction", "system", "unsupported", "errors", "request_welcome", "ephemeral"}
 
@@ -125,6 +125,29 @@ def _received(home: Path) -> dict[str, Any]:
     return result
 
 
+def _transcription(values: dict[str, str], settings) -> dict[str, Any]:
+    """Where the PerfectHub key comes from and the profile's STT settings (never the key itself)."""
+    source = "card" if values.get(settings.PERFECTHUB_KEY_ENV, "").strip() else None
+    try:
+        from hermes_cli.config import read_raw_config_readonly
+        config = read_raw_config_readonly()
+    except Exception:
+        config = {}
+    if source is None:
+        for name, server in (config.get("mcp_servers") or {}).items():
+            if isinstance(server, dict) and "perfecthub" in f"{name} {server.get('url', '')}".lower() and any(
+                    h.lower() in ("authorization", "x-api-key") for h in (server.get("headers") or {})):
+                source = "mcp"
+                break
+    stt = config.get("stt") or {}
+    return {
+        "key_source": source,
+        "stt_enabled": str(stt.get("enabled", True)).lower() not in ("false", "0", "no", "off"),
+        "stt_provider": stt.get("provider") or "automático",
+        "stt_language": stt.get("language") or "detecção automática",
+    }
+
+
 def _view() -> dict[str, Any]:
     settings = _settings()
     home = Path(get_hermes_home()).resolve()
@@ -153,6 +176,7 @@ def _view() -> dict[str, Any]:
             "debounce": _debounce(values, _config_extra(), settings),
             "max_debounce": settings.MAX_DEBOUNCE,
             "received": _received(home),
+            "transcription": _transcription(values, settings),
         },
     }
 
